@@ -1,0 +1,129 @@
+name: Publish Tachdjian browser edition
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-tachdjian-reader.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c3d2d3d9b1bec8c4c0fbee8e7823db0548d34e3f
+          path: native
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: 51626076030
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Reconstruct verified library
+        run: |
+          set -euo pipefail
+          mkdir dist
+          tar -xf baseline/artifact.tar -C dist
+          (cd dist; find . -type f -print0 | sort -z | xargs -0 sha256sum) > /tmp/baseline.sha256
+          python - <<'PY'
+          import zipfile,pathlib,json,hashlib
+          for p in sorted(pathlib.Path('native/packs').glob('*.zip')):
+              with zipfile.ZipFile(p) as z:
+                  assert all(n.startswith('tachdjian/') and '..' not in pathlib.PurePosixPath(n).parts for n in z.namelist()),p
+                  z.extractall('dist')
+          root=pathlib.Path('dist/tachdjian')
+          idx=json.loads((root/'assets-index.json').read_text())
+          assert idx['source_sha256']=='aa20eb0879c6ee4957056f468a0e670a633dd2cc58715a005241fff70f6b5e4f'
+          assert (idx['pages'],idx['bookmarks'],idx['links'])==(2408,390,2616)
+          for entry in idx['files']:
+              f=root/entry['path']
+              assert f.stat().st_size==entry['bytes'] and hashlib.sha256(f.read_bytes()).hexdigest()==entry['sha256'],f
+          assert len(list((root/'chunks').glob('*.pdf')))==101
+          assert len(json.loads((root/'ao/manifest.json').read_text())['pages'])==2408
+          print('Verified native reader', len(idx['files']), flush=True)
+          PY
+          npm pack pdfjs-dist@6.5.438 --silent
+          tar -xf pdfjs-dist-6.5.438.tgz
+          test "$(sha256sum package/legacy/build/pdf.mjs | cut -d' ' -f1)" = 2792b7c390ad6d5f4245d326b70deebbc990fa4bcac691412f6df886abb9e867
+          if [ ! -d dist/_reader_pdfjs ]; then
+            mkdir -p dist/_reader_pdfjs/build
+            cp package/legacy/build/pdf.mjs package/legacy/build/pdf.worker.mjs dist/_reader_pdfjs/build/
+            cp -r package/cmaps package/standard_fonts package/wasm package/iccs dist/_reader_pdfjs/
+          fi
+          (cd dist; sha256sum --check --quiet /tmp/baseline.sha256)
+          size=$(du -sb dist|cut -f1)
+          echo "Pages bytes: $size"
+          test "$size" -lt 990000000
+      - name: Test desktop and mobile
+        run: |
+          set -e
+          pip install playwright -q
+          playwright install chromium --with-deps >/dev/null
+          cat > /tmp/test_reader.py <<'PY'
+          import sys,json
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          base=sys.argv[1].rstrip('/')+'/'
+          books=json.loads(Path(sys.argv[2]).read_text())
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch(args=['--no-sandbox'])
+              for b in books:
+                  N=b['pages']; route=base+b['slug']+'/ao/'
+                  for w in (390,1280):
+                      p=browser.new_page(viewport={'width':w,'height':860},has_touch=w<600,is_mobile=w<600)
+                      p.set_default_timeout(45000)
+                      def check(n):
+                          p.wait_for_selector(f'#paper.surface-ready #pageSurface[data-pdf-page="{n}"]')
+                          p.wait_for_function(f'document.querySelector("#page").value==="{n}"&&!document.querySelector("#viewport").hasAttribute("aria-busy")')
+                          assert str(N) in p.inner_text('#total')
+                      def goto(n):
+                          p.locator('#page').fill(str(n));p.locator('#page').press('Enter');check(n)
+                      p.goto(route+'#p=1');check(1);p.locator('#next').click();check(2)
+                      goto(b['cp']);assert 'Копірайт' in p.inner_text('#printed')
+                      goto(min(25,N));p.locator('#mark').click();assert p.get_attribute('#mark','aria-pressed')=='true'
+                      p.locator('#toc').click();p.locator('#panel[open]').wait_for()
+                      p.locator('#tabToc').click();p.locator('#search').fill('Від перекладача')
+                      hit=p.locator('#entries button:visible').filter(has_text='Від перекладача').first
+                      hit.wait_for();hit.click();check(2)
+                      p.locator('#toc').click();p.locator('#tabSearch').click();p.locator('#search').fill('перекладача');p.locator('#search').press('Enter')
+                      p.wait_for_function("document.querySelector('#note').textContent.includes('Знайдено сторінок:')")
+                      assert p.locator('#entries button:visible').count()>0
+                      p.locator('#close').click();goto(min(25,N))
+                      p.locator('#viewSettingsOpen').click()
+                      if w<600:
+                          old=float(p.get_attribute('#pageSurface','data-pdf-scale'));p.locator('#plus').click();p.locator('#viewSettingsClose').click()
+                      else:
+                          p.locator('#viewSettingsClose').click();old=float(p.get_attribute('#pageSurface','data-pdf-scale'));p.locator('#plus').click()
+                      p.wait_for_function(f'Number(document.querySelector("#pageSurface").dataset.pdfScale)>{old}')
+                      p.locator('#full').click();p.wait_for_selector('body.reading');p.locator('#exitRead').click();p.wait_for_selector('body:not(.reading)')
+                      for n in (21,35,42,71,114):
+                          p.goto(route+'#p='+str(n));check(n)
+                      p.goto(route+'#p='+str(N));check(N);p.keyboard.press('Escape');p.locator('#prev').click();check(N-1)
+                      print('READER PASS',b['slug'],w,N,flush=True);p.close()
+              browser.close()
+          
+          PY
+          echo '[{"slug":"tachdjian","pages":2408,"cp":4}]' >/tmp/books.json
+          python -m http.server 8000 --directory dist >/tmp/http.log 2>&1 &
+          python /tmp/test_reader.py http://localhost:8000 /tmp/books.json
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
