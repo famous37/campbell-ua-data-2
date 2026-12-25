@@ -1,0 +1,37 @@
+name: Verify live Tachdjian edition
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-tachdjian-live.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check current live edition and original partition
+        run: |
+          python - <<'PY'
+          import urllib.request,json,hashlib,time
+          base='https://famous37.github.io/campbell-ua-data-2/'
+          def get(path):
+              request=urllib.request.Request(base+path+'?verify='+str(time.time_ns()),headers={'User-Agent':'Mozilla/5.0'})
+              with urllib.request.urlopen(request,timeout=30) as f:return f.read()
+          for attempt in range(12):
+              try:
+                  man=json.loads(get('tachdjian/ao/manifest.json'))
+                  assert man['source_sha256']=='aa20eb0879c6ee4957056f468a0e670a633dd2cc58715a005241fff70f6b5e4f'
+                  break
+              except Exception as ex:
+                  print('waiting',ex,flush=True);time.sleep(5)
+          else:raise RuntimeError('Live manifest not ready')
+          assert len(man['pages'])==2408 and len(man['toc'])==390
+          assert 'Дитяча ортопедія Тахджяна' in get('tachdjian/ao/index.html').decode()
+          idx=json.loads(get('tachdjian/assets-index.json'))
+          checks={i:next(x for x in idx['files'] if x['path']==i) for i in ['chunks/00001.pdf','chunks/00025.pdf','chunks/00049.pdf','chunks/00097.pdf','chunks/02401.pdf','text/00001.json','ao/manifest.json']}
+          for p,ref in checks.items():
+              b=get('tachdjian/'+p);assert len(b)==ref['bytes'] and hashlib.sha256(b).hexdigest()==ref['sha256'],p
+          print('LIVE PASS: 2408 pages, 390 bookmarks, corrected figures and chapter samples, final page')
+          PY
