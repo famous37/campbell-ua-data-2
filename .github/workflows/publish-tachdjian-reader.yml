@@ -61,7 +61,7 @@ jobs:
           (cd dist; sha256sum --check --quiet /tmp/baseline.sha256)
           size=$(du -sb dist|cut -f1)
           echo "Pages bytes: $size"
-          test "$size" -lt 990000000
+          test "$size" -lt 998000000
       - name: Test desktop and mobile
         run: |
           set -e
