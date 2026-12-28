@@ -1,0 +1,114 @@
+name: Publish owner-approved Tachdjian reader only
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/patch-tachdjian-v1.yml']
+permissions:
+  actions: read
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: campbell-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact preceding successful Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = famous37/campbell-ua-data-2
+          test "$(git rev-parse HEAD^)" = 8fc4ab44e34513abfe204e238549de12e4e3c66f
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52077640637" --jq 'select(.id == 52077640637 and .head_sha == "8fc4ab44e34513abfe204e238549de12e4e3c66f" and .status == "completed" and .conclusion == "success") | .id' | grep -x 52077640637
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52077640637/artifacts" --jq '.artifacts[] | select(.id == 17963032722 and .name == "github-pages" and .expired == false and .size_in_bytes == 958365010 and .digest == "sha256:02f22b139fe3739c972834b1db21ff56f9f60a44e206195e84e66b9a28308bfd" and .workflow_run.head_sha == "8fc4ab44e34513abfe204e238549de12e4e3c66f") | .id' | grep -x 17963032722
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52077640637
+          name: github-pages
+          path: archive
+      - name: Restore pinned preceding site safely
+        run: |
+          set -euo pipefail
+          mkdir dist audit package
+          test -s archive/artifact.tar
+          python - <<'PY'
+          from pathlib import PurePosixPath
+          import tarfile
+          with tarfile.open('archive/artifact.tar','r:*') as t:
+              for m in t:
+                  p=PurePosixPath(m.name)
+                  assert not p.is_absolute() and '..' not in p.parts and (m.isdir() or m.isreg()), m.name
+          PY
+          tar -xf archive/artifact.tar -C dist
+      - name: Apply exact owner-approved Tachdjian-only reader transport
+        run: |
+          set -euo pipefail
+          command -v zstd
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib,json
+          p=Path('editorial-20261228/tachdjian-v1')
+          manifest=json.loads((p/'transport-parts.json').read_text())
+          files=sorted(p.glob('part-*.bin'))
+          assert len(files)==604 and len(manifest)==604
+          assert [x.name for x in files]==[x['name'] for x in manifest]
+          for f,x in zip(files,manifest):
+              assert f.is_file() and not f.is_symlink() and f.stat().st_size==x['bytes']
+              assert hashlib.sha256(f.read_bytes()).hexdigest()==x['sha256'],f
+          assert sum(x['bytes'] for x in manifest)==72377124
+          PY
+          cat editorial-20261228/tachdjian-v1/part-*.bin > release.tar.gz
+          echo '19f3a50bf0a5dc3a775bda44f72c6f40d172047fab66ee9d03ba5111951f0de9  release.tar.gz' | sha256sum --check
+          python - <<'PY'
+          from pathlib import PurePosixPath
+          import tarfile
+          seen=set()
+          with tarfile.open('release.tar.gz','r:gz') as t:
+              for m in t:
+                  p=PurePosixPath(m.name)
+                  assert not p.is_absolute() and '..' not in p.parts and (m.isdir() or m.isreg()),m.name
+                  assert p.suffix.lower()!='.pdf' and m.name not in seen,m.name
+                  seen.add(m.name)
+          assert 'reconstruct-tachdjian.py' in seen and 'new-scope-map.json' in seen and 'prior-scope-map.json' in seen
+          PY
+          tar -xf release.tar.gz -C package
+          python editorial-20261228/tachdjian-v1/root-verify-tachdjian-deployment.py pre --dist dist --audit audit --prior-paths editorial-20261228/tachdjian-v1/prior-exact-tar-path-list.json --prior-book-map package/prior-scope-map.json --prior-anchors editorial-20261228/tachdjian-v1/prior-sibling-anchor-paths.json
+          python package/reconstruct-tachdjian.py dist/tachdjian package
+          python editorial-20261228/tachdjian-v1/root-verify-tachdjian-deployment.py post-build --dist dist --audit audit --new-book-map package/new-scope-map.json --new-book-sha 74c2be8e8206056f14f04e7db62fbeb24a9da626b316245f33a7e92d4e7b0596 --new-book-size 279741873
+          cp editorial-20261228/tachdjian-v1/root-verify-tachdjian-deployment.py audit/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tachdjian-v1-scope-proof
+          path: audit
+          retention-days: 7
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+          retention-days: 7
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tachdjian-v1-scope-proof
+          path: audit
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify published exact Tachdjian resources and unchanged sibling anchors
+        run: python audit/root-verify-tachdjian-deployment.py post-live --audit audit
