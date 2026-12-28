@@ -1,0 +1,133 @@
+name: Extract exact prior Tachdjian native dictionary slices (read-only)
+on:
+  push:
+    branches: [tachdjian-dictionary-stage]
+    paths: ['.github/workflows/extract-tachdjian-dictionaries.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify exact prior artifact metadata and download pinned ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'famous37/campbell-ua-data-2'
+          test "$GITHUB_REF" = 'refs/heads/tachdjian-dictionary-stage'
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/17963032722 > /tmp/prior-meta.json
+          python - <<'PYMETA'
+          import json
+          a=json.load(open('/tmp/prior-meta.json'))
+          assert a['id']==17963032722 and a['size_in_bytes']==958365010 and not a['expired']
+          assert a['workflow_run']['id']==52077640637 and a['workflow_run']['head_sha']=='8fc4ab44e34513abfe204e238549de12e4e3c66f'
+          assert a.get('digest')=='sha256:02f22b139fe3739c972834b1db21ff56f9f60a44e206195e84e66b9a28308bfd'
+          PYMETA
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/17963032722/zip > /tmp/prior.zip
+          echo '02f22b139fe3739c972834b1db21ff56f9f60a44e206195e84e66b9a28308bfd  /tmp/prior.zip' | sha256sum -c -
+          test "$(stat -c%s /tmp/prior.zip)" = '958365010'
+      - name: Extract only 56 known old native PDF chunks, hash every byte
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PYEXTRACT'
+          import json,hashlib,zipfile,tarfile,pathlib,shutil
+          root=pathlib.Path('/tmp/tachdjian-dictionary-slices');root.mkdir()
+          groups=json.loads(r'''[{"name":"tachdjian-old-native-01","bytes":15982150,"files":[{"path":"tachdjian/chunks/01081.pdf","bytes":1813508,"sha256":"2b98a08bbbd7a36a8ad771512096853ee34ab17d1d69c080cbf6e1df1e5e1886"},{"path":"tachdjian/chunks/01105.pdf","bytes":4125563,"sha256":"ceb7b14499deaee924a991a2fc23a2b497afef9099d1edda9ca4126ff5ce4f77"},{"path":"tachdjian/chunks/01129.pdf","bytes":5865929,"sha256":"ac897109444994ade3d81165538c5264ac82b1978042835b59ae523fccdcb8ca"},{"path":"tachdjian/chunks/01153.pdf","bytes":2118568,"sha256":"cc9b848ea568967cf41f1a5d6b126d3c108aa70081b27fa0426cfcf312e22880"},{"path":"tachdjian/chunks/01177.pdf","bytes":2058582,"sha256":"4979d52b623b76ffcaf1e822c2a889bb7e7ff18bd7fab7782dbfe4699228d740"}]},{"name":"tachdjian-old-native-02","bytes":16113249,"files":[{"path":"tachdjian/chunks/01201.pdf","bytes":1731631,"sha256":"b891754cdd29c6dc47164eecdc039e5f571ef02417a07884c33bd22a32831f09"},{"path":"tachdjian/chunks/01225.pdf","bytes":2629069,"sha256":"dfa71b160b386a01e26084579f71c5523df48ae415a57aaaf488bc980989c4b2"},{"path":"tachdjian/chunks/01249.pdf","bytes":2629597,"sha256":"9dcbe74cc6702787d9a2dc2d1f78dc87599a9b6e9ad10b200854bdb2dba4a987"},{"path":"tachdjian/chunks/01273.pdf","bytes":2234768,"sha256":"6b10a8fc3f1d32051ff33b4efa6ce2dcb071615fbea9936ba338fd87e0ed838c"},{"path":"tachdjian/chunks/01297.pdf","bytes":1345902,"sha256":"ea2790413d9ff8a611c3d7c875148d7a587563bf3a7b4dbc56d79bb306b353a1"},{"path":"tachdjian/chunks/01321.pdf","bytes":3216188,"sha256":"02331f15738d7e7567c59a3d1707e6fbcdaf95ea44aaf58f375570a3cab3e1cf"},{"path":"tachdjian/chunks/01345.pdf","bytes":2326094,"sha256":"87f97662d6ef37620da15c1331eee9025bcf1e9eda162c55edbe367ccaf947fe"}]},{"name":"tachdjian-old-native-03","bytes":14376610,"files":[{"path":"tachdjian/chunks/01369.pdf","bytes":2371817,"sha256":"94d98816a77650d37fb69a757c225fccb2e167cbdb0e8813640985d0c9448ee3"},{"path":"tachdjian/chunks/01393.pdf","bytes":2259471,"sha256":"b6bccdfe64a98bbc175a74046d1a78ef2b570c1a349f6bc42288aa03127a7e89"},{"path":"tachdjian/chunks/01417.pdf","bytes":2837205,"sha256":"4edbe229cfc3a2550d9c559d9ae31d2b34db144ba9a8666decd119706b1a300c"},{"path":"tachdjian/chunks/01441.pdf","bytes":2245209,"sha256":"8e8105f7436ad46c7b7385df5c3cea141477dcbd06517a05356895497ecdfdaf"},{"path":"tachdjian/chunks/01465.pdf","bytes":1942024,"sha256":"4b231a173ddde230194e483206841d9008c2207799ae2d1adc5362810071781f"},{"path":"tachdjian/chunks/01489.pdf","bytes":2720884,"sha256":"c412da872025375bfb3d725b5c5715cf3ebc70385e484af5664dcba2351c89e3"}]},{"name":"tachdjian-old-native-04","bytes":16421330,"files":[{"path":"tachdjian/chunks/01513.pdf","bytes":5719643,"sha256":"2b1c210bf88dac2abc46e3ed39d608bfbf0f3033579cf3d6658c135c6590c91c"},{"path":"tachdjian/chunks/01537.pdf","bytes":2907702,"sha256":"ff254048fcc0231499e421aee0cdf6aa51602883104b133546692b59231c9d1d"},{"path":"tachdjian/chunks/01561.pdf","bytes":3010855,"sha256":"c6ed7e5a720193d2b1d614303d76005eab0091f96a4e3e300f9c172441eaf2e5"},{"path":"tachdjian/chunks/01585.pdf","bytes":2026624,"sha256":"1f4916c817db8eac3a2ce12af66f047ee033e5d56b2dfcbd075e71687ec95354"},{"path":"tachdjian/chunks/01609.pdf","bytes":2756506,"sha256":"fbf87a56a83fe6fc4e06a3baa43b44d076326be64ae6d68836e4316e0a7a8bfc"}]},{"name":"tachdjian-old-native-05","bytes":14005770,"files":[{"path":"tachdjian/chunks/01633.pdf","bytes":1626629,"sha256":"36f733323c12f9e0e55a1e0faef753fa2972f7e6ae620e4f89962e6968919854"},{"path":"tachdjian/chunks/01657.pdf","bytes":1706402,"sha256":"93f09df3c41c2ad50be5e63035d7bc58c55f8bbfc34202fea4f08d502c84c9a6"},{"path":"tachdjian/chunks/01681.pdf","bytes":2069662,"sha256":"c20697c310bdb38c291e0e21828b815b6bc6ff888b7a294e38137288a7e810c9"},{"path":"tachdjian/chunks/01705.pdf","bytes":2992454,"sha256":"46e6574751828832c3a5d7d7088c33d18d43a07db4666c76f0496edf4c65ba5c"},{"path":"tachdjian/chunks/01729.pdf","bytes":5610623,"sha256":"b3d45858492ee82f2209ad9420650f0709d98b8a77841dbca1f631bbb84095a2"}]},{"name":"tachdjian-old-native-06","bytes":16876298,"files":[{"path":"tachdjian/chunks/01753.pdf","bytes":6916502,"sha256":"bf97f2e083f09527c70e0c0d7450bd04c43fd2fb94c97909e27b0851fd769392"},{"path":"tachdjian/chunks/01777.pdf","bytes":1165097,"sha256":"41b1ab86e758d64ea137de5ea316537003ed72650cc460483f5151c5a0f8c937"},{"path":"tachdjian/chunks/01801.pdf","bytes":1966087,"sha256":"a413f464ab8848607cf47a8aa23090aff53b4f2258c2069c3c9f97e45ff7b418"},{"path":"tachdjian/chunks/01825.pdf","bytes":1705628,"sha256":"2932116f83336445c46419ab03d9927bb29284defc289099dea4ed2533f050ce"},{"path":"tachdjian/chunks/01849.pdf","bytes":1393974,"sha256":"a7e91763a19bc61685917bca6832c880f9935aba322ec6f922e325b64b604bda"},{"path":"tachdjian/chunks/01873.pdf","bytes":2070540,"sha256":"4c637920baa7ef0167cc8dfd8e20a02f85150ca68c547c8c54de82caddaddd84"},{"path":"tachdjian/chunks/01897.pdf","bytes":1658470,"sha256":"33464df4b13491bf02ce8487491c95c6caf4687e640ca4b4958ab6ee739d29b4"}]},{"name":"tachdjian-old-native-07","bytes":16237656,"files":[{"path":"tachdjian/chunks/01921.pdf","bytes":2784484,"sha256":"1ff83be238f25c486c45e3fc32ca576edc12b94f0536ca4e32fd1a67c37c247a"},{"path":"tachdjian/chunks/01945.pdf","bytes":2161081,"sha256":"41dba9cd96df873a8899f43fe915c1bd92787e7910aa3564ba44b774aab2d861"},{"path":"tachdjian/chunks/01969.pdf","bytes":2089912,"sha256":"a6cce122c6e459a2de86140a250fb4b2e2d8df2acac35beb2fd4f1a3cfbda530"},{"path":"tachdjian/chunks/01993.pdf","bytes":2921214,"sha256":"9232130858002efa6e07514c681ebf2a7e408a57e0e6ec3846d92ff3e5ebd0f6"},{"path":"tachdjian/chunks/02017.pdf","bytes":1352687,"sha256":"28753b6f1d3935fc6e2dac2b4f1c5b26a20d7c46f906bdb7d405cba0a937e137"},{"path":"tachdjian/chunks/02041.pdf","bytes":2468774,"sha256":"b8fb24e8446a665262cecca65b321d0e709d2a6c4a2de9ef6dc0792e403d558b"},{"path":"tachdjian/chunks/02065.pdf","bytes":2459504,"sha256":"67d62a6c592ebb4b4d3eb1aa1d7f93a9409cc57348b2fdbfbfc2a7c9a311abfa"}]},{"name":"tachdjian-old-native-08","bytes":15735474,"files":[{"path":"tachdjian/chunks/02089.pdf","bytes":2134649,"sha256":"88e0617fde10fa96b2b5e440e2ad727fa084d0b83fd6017c92a369c2be264183"},{"path":"tachdjian/chunks/02113.pdf","bytes":2084099,"sha256":"c9c688811781a8a025e6553e82ed2adfdf1df7332f7b65a3bd842c87a6af3730"},{"path":"tachdjian/chunks/02137.pdf","bytes":1371185,"sha256":"a7497108a7814c9c66a42d142b04722967bcefa8d382bf57c8832ce7e16c4b66"},{"path":"tachdjian/chunks/02161.pdf","bytes":3269748,"sha256":"6204e0f8589fa92fc50028f10ad45eb095649d47e9afdf4f947f327b5ec6a215"},{"path":"tachdjian/chunks/02185.pdf","bytes":3593219,"sha256":"d9a5fee21ba96b57fca3c8ff53a5536d7de7d9c7bc6e2654fddaae4b62a6c301"},{"path":"tachdjian/chunks/02209.pdf","bytes":3282574,"sha256":"e2619b59a9d06f71b56657bdf0d921d6f2b142dea27f5cc8c7fb6ecedfe2c613"}]},{"name":"tachdjian-old-native-09","bytes":14174996,"files":[{"path":"tachdjian/chunks/02233.pdf","bytes":1746223,"sha256":"4ba06ad0feba448901708104a8123f52395eb01c29945d9733aefc5238366da5"},{"path":"tachdjian/chunks/02257.pdf","bytes":2100155,"sha256":"b8476152dafad273ea12f0b6e3fce67eff7d98bcda0ae45c1c94ac6e684a2806"},{"path":"tachdjian/chunks/02281.pdf","bytes":1915666,"sha256":"2031cda5033710f00140f822b5122af469f1457f67c9f53f02e2ecf9f991cc65"},{"path":"tachdjian/chunks/02305.pdf","bytes":1790060,"sha256":"799878ee91e88e6ebd1fe13f8fcaaadde6871c1b35804d2f03347efe110b1336"},{"path":"tachdjian/chunks/02329.pdf","bytes":1675625,"sha256":"14dd0bbd36732e36f9760e2b1085bf3f0067bae88f7ac47d50861d7121577157"},{"path":"tachdjian/chunks/02353.pdf","bytes":2536027,"sha256":"0ca8ba88c932c4e5ccc9c4a77ee1256aa00ef754775263191274ad3778336b30"},{"path":"tachdjian/chunks/02377.pdf","bytes":2250521,"sha256":"fdc0ec408516a00c898ab8083751697ccdecb4449606a3b517abad6bc6461269"},{"path":"tachdjian/chunks/02401.pdf","bytes":160719,"sha256":"004ac1865de250fea085999fd490f4c355d961dbdadf8cd555065d1aa76755fb"}]}]''')
+          expected={r['path']:(g['name'],r)for g in groups for r in g['files']}
+          assert len(expected)==56
+          found=set()
+          with zipfile.ZipFile('/tmp/prior.zip') as z:
+            names=[x.filename for x in z.infolist() if not x.is_dir()]
+            assert names==['artifact.tar'], names
+            with z.open('artifact.tar')as f,tarfile.open(fileobj=f,mode='r|*')as t:
+              for m in t:
+                name=m.name.removeprefix('./')
+                if name not in expected:continue
+                group,row=expected[name];assert name not in found and m.isreg() and m.size==row['bytes']
+                out=root/group/pathlib.PurePosixPath(name).name;out.parent.mkdir(exist_ok=True)
+                with t.extractfile(m)as a,out.open('wb')as b:shutil.copyfileobj(a,b,1024*1024)
+                with out.open('rb')as b:assert hashlib.file_digest(b,'sha256').hexdigest()==row['sha256']
+                found.add(name)
+          assert found==set(expected),sorted(set(expected)-found)
+          for g in groups:
+            directory=root/g['name'];assert len(list(directory.iterdir()))==len(g['files'])
+            (directory/'exact-old-chunk-map.json').write_text(json.dumps(g,sort_keys=True,separators=(',',':')))
+          print('PASS verified',len(found),'exact old native chunks,',len(groups),'read-only slices')
+          PYEXTRACT
+      - name: Upload tachdjian-old-native-01 (one-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tachdjian-old-native-01
+          path: /tmp/tachdjian-dictionary-slices/tachdjian-old-native-01/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload tachdjian-old-native-02 (one-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tachdjian-old-native-02
+          path: /tmp/tachdjian-dictionary-slices/tachdjian-old-native-02/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload tachdjian-old-native-03 (one-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tachdjian-old-native-03
+          path: /tmp/tachdjian-dictionary-slices/tachdjian-old-native-03/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload tachdjian-old-native-04 (one-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tachdjian-old-native-04
+          path: /tmp/tachdjian-dictionary-slices/tachdjian-old-native-04/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload tachdjian-old-native-05 (one-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tachdjian-old-native-05
+          path: /tmp/tachdjian-dictionary-slices/tachdjian-old-native-05/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload tachdjian-old-native-06 (one-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tachdjian-old-native-06
+          path: /tmp/tachdjian-dictionary-slices/tachdjian-old-native-06/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload tachdjian-old-native-07 (one-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tachdjian-old-native-07
+          path: /tmp/tachdjian-dictionary-slices/tachdjian-old-native-07/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload tachdjian-old-native-08 (one-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tachdjian-old-native-08
+          path: /tmp/tachdjian-dictionary-slices/tachdjian-old-native-08/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload tachdjian-old-native-09 (one-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tachdjian-old-native-09
+          path: /tmp/tachdjian-dictionary-slices/tachdjian-old-native-09/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
